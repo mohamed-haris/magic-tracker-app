@@ -3,27 +3,92 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:magic_fit/core/theme/app_colors.dart';
 import 'package:magic_fit/core/utils/screen_utils.dart';
+import 'package:magic_fit/core/services/onboarding_service.dart';
+import 'package:magic_fit/core/widgets/onboarding_overlay.dart';
 import 'package:magic_fit/features/session/domain/entities/training_session.dart';
 import 'package:magic_fit/features/session/presentation/providers/session_provider.dart';
 import 'package:magic_fit/features/session/presentation/widgets/empty_sessions_widget.dart';
 import 'package:magic_fit/features/session/presentation/widgets/session_card.dart';
 
-class WorkoutListScreen extends ConsumerWidget {
+class WorkoutListScreen extends ConsumerStatefulWidget {
   const WorkoutListScreen({super.key});
+
+  @override
+  ConsumerState<WorkoutListScreen> createState() => _WorkoutListScreenState();
+}
+
+class _WorkoutListScreenState extends ConsumerState<WorkoutListScreen> {
+  final GlobalKey _fabKey = GlobalKey();
+  final GlobalKey _menuKey = GlobalKey();
+  final GlobalKey _appBarKey = GlobalKey();
+  bool _showOnboarding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkOnboarding();
+  }
+
+  void _checkOnboarding() async {
+    final hasSeenOnboarding = await OnboardingService.hasSeenOnboarding();
+    if (!hasSeenOnboarding && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {
+            _showOnboarding = true;
+          });
+        }
+      });
+    }
+  }
+
+  void _completeOnboarding() async {
+    await OnboardingService.markOnboardingComplete();
+    if (mounted) {
+      setState(() {
+        _showOnboarding = false;
+      });
+    }
+  }
+
+  List<OnboardingStep> _getOnboardingSteps() {
+    return [
+      OnboardingStep(
+        targetKey: _appBarKey,
+        title: 'Welcome to MAGIC Fitness',
+        description:
+            'This is your fitness tracking dashboard where you can view all your training sessions.',
+      ),
+      OnboardingStep(
+        targetKey: _fabKey,
+        title: 'Start a New Session',
+        description:
+            'Tap this button to begin a new training session. You can add exercises, sets, weights, and reps.',
+      ),
+      OnboardingStep(
+        targetKey: _menuKey,
+        title: 'Additional Options',
+        description:
+            'Access extra features like clearing all data or restarting this tour.',
+      ),
+    ];
+  }
 
   String _getDateKey(DateTime date) {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final sessionsAsync = ref.watch(sessionsProvider);
 
-    return Scaffold(
+    final mainContent = Scaffold(
       appBar: AppBar(
+        key: _appBarKey,
         title: const Text('MAGIC Fitness'),
         actions: [
           IconButton(
+            key: _menuKey,
             icon: const Icon(Icons.more_vert),
             onPressed: () => _showMenu(context, ref),
           ),
@@ -37,12 +102,23 @@ class WorkoutListScreen extends ConsumerWidget {
         error: (error, stack) => _buildErrorWidget(context, ref),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        key: _fabKey,
         heroTag: "session_list_fab",
         onPressed: () => context.push('/session'),
         icon: const Icon(Icons.add),
         label: const Text('Start Session'),
       ),
     );
+
+    if (_showOnboarding) {
+      return OnboardingOverlay(
+        steps: _getOnboardingSteps(),
+        onComplete: _completeOnboarding,
+        child: mainContent,
+      );
+    }
+
+    return mainContent;
   }
 
   Widget _buildSessionsList(
@@ -70,7 +146,6 @@ class WorkoutListScreen extends ConsumerWidget {
         itemBuilder: (context, index) {
           final entry = sortedEntries[index];
           final daySessions = entry.value;
-
           daySessions.sort((a, b) => a.date.compareTo(b.date));
 
           return SessionCard(
@@ -116,6 +191,22 @@ class WorkoutListScreen extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: const Icon(Icons.help_outline, color: AppColors.cyan),
+              title: const Text(
+                'Show Tour Again',
+                style: TextStyle(color: AppColors.textPrimary),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                if (mounted) {
+                  OnboardingService.resetOnboarding();
+                  setState(() {
+                    _showOnboarding = true;
+                  });
+                }
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.clear_all, color: AppColors.error),
               title: const Text(
@@ -164,9 +255,9 @@ class WorkoutListScreen extends ConsumerWidget {
       ),
     );
 
-    if (shouldDelete == true) {
+    if (shouldDelete == true && mounted) {
       await ref.read(sessionsProvider.notifier).deleteSession(sessionId);
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('Session deleted')));
@@ -201,9 +292,9 @@ class WorkoutListScreen extends ConsumerWidget {
       ),
     );
 
-    if (shouldClear == true) {
+    if (shouldClear == true && mounted) {
       await ref.read(sessionsProvider.notifier).clearAllData();
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('All data cleared')));
